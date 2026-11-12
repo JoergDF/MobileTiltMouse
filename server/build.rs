@@ -11,6 +11,7 @@ use hex::ToHex;
 // View print output: use option -vv
 // e.g. cargo -vv b 
 
+const CERTS_DIR: &str = "certs";
 const SERVER_P12_FILE: &str  = "server_cert.p12";
 const SERVER_HASH_FILE: &str = "server_cert_hash.txt";
 const CLIENT_P12_FILE: &str  = "client_cert.p12";
@@ -18,44 +19,63 @@ const CLIENT_HASH_FILE: &str = "client_cert_hash.txt";
 	
 
 fn main() {
+	// compile and run this file, if it changed, but not if other project files changed
+	println!("cargo::rerun-if-changed=build.rs");
+
+	let certs_dir = Path::new(CERTS_DIR);
+	let certs_server_p12  = certs_dir.join(SERVER_P12_FILE);
+	let certs_server_hash = certs_dir.join(SERVER_HASH_FILE);
+	let certs_client_p12  = certs_dir.join(CLIENT_P12_FILE);
+	let certs_client_hash = certs_dir.join(CLIENT_HASH_FILE);	
+
 	// directory where certificate files are saved
     let out_dir = std::env::var_os("OUT_DIR").unwrap();
 	let out_path = Path::new(&out_dir);
 
-	let server_p12_outfile  = out_path.join(SERVER_P12_FILE);
-	let server_hash_outfile = out_path.join(SERVER_HASH_FILE);
-	let client_p12_outfile  = out_path.join(CLIENT_P12_FILE);
-	let client_hash_outfile = out_path.join(CLIENT_HASH_FILE);
+	let out_server_p12  = out_path.join(SERVER_P12_FILE);
+	let out_server_hash = out_path.join(SERVER_HASH_FILE);
+	let out_client_p12  = out_path.join(CLIENT_P12_FILE);
+	let out_client_hash = out_path.join(CLIENT_HASH_FILE);
 
 	println!("========");
 	println!("OUT_DIR:  {}", out_dir.display());
 	println!("========");
 
-	// create server's self-signed certificate and key
-    let CertifiedKey { cert: server_cert, signing_key: server_key } = generate_simple_self_signed(
-		["localhost".to_string()]
-	).unwrap();
+	// if there are files in folder certs/, copy them to targets, otherwise generate and copy new certificates
+	if fs::exists(&certs_server_p12).unwrap()
+	|| fs::exists(&certs_server_hash).unwrap() 
+	|| fs::exists(&certs_client_p12).unwrap() 
+	|| fs::exists(&certs_client_hash).unwrap() {
+		// if a file is missing, there should be an error,
+		// new certificates should not be generated then
+		fs::copy(certs_server_p12, &out_server_p12).unwrap();
+		copy_file_to_clients(certs_dir, SERVER_HASH_FILE);
+		copy_file_to_clients(certs_dir, CLIENT_P12_FILE);
+		fs::copy(certs_client_hash, &out_client_hash).unwrap();
+	} else {
+		// create server's self-signed certificate and key
+		let CertifiedKey { cert: server_cert, signing_key: server_key } = generate_simple_self_signed(
+			["localhost".to_string()]
+		).unwrap();
 
-	// create client's self-signed certificate and key
-	// Use RSA, as EC fails on clients for client authentication
-	let params = CertificateParams::new(["localhost".to_string()]).unwrap();
-	let client_key = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_4096).unwrap();
-	let client_cert = params.self_signed(&client_key).unwrap();
+		// create client's self-signed certificate and key
+		// Use RSA, as EC fails on clients for client authentication
+		let params = CertificateParams::new(["localhost".to_string()]).unwrap();
+		let client_key = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_4096).unwrap();
+		let client_cert = params.self_signed(&client_key).unwrap();
 
-	// create sha256 hashes of DER certificates
-	let server_cert_hash = create_cert_hash(&server_hash_outfile, server_cert.der());
-	let client_cert_hash = create_cert_hash(&client_hash_outfile, client_cert.der());
+		// create sha256 hashes of DER certificates
+		let server_cert_hash = create_cert_hash(&out_server_hash, server_cert.der());
+		let client_cert_hash = create_cert_hash(&out_client_hash, client_cert.der());
 
-	// create keystores of certificates and keys
-	create_server_keystore(&server_p12_outfile, &server_cert, &server_key, &client_cert_hash);
-	create_client_keystore(&client_p12_outfile, &client_cert, &client_key, &server_cert_hash);
+		// create keystores of certificates and keys
+		create_server_keystore(&out_server_p12, &server_cert, &server_key, &client_cert_hash);
+		create_client_keystore(&out_client_p12, &client_cert, &client_key, &server_cert_hash);
 
-	// copy files to AppiOS and AppAndroid
-	copy_file_to_clients(out_path,SERVER_HASH_FILE);
-	copy_file_to_clients(out_path,CLIENT_P12_FILE);
-
-	// compile and run this file, if it changed, but not if other project files changed
-	println!("cargo::rerun-if-changed=build.rs");
+		// copy files to AppiOS and AppAndroid
+		copy_file_to_clients(out_path, SERVER_HASH_FILE);
+		copy_file_to_clients(out_path, CLIENT_P12_FILE);
+	}
 }
 
 
@@ -170,10 +190,10 @@ fn create_client_keystore(p12_outfile: &Path, cert: &Certificate, key: &KeyPair,
 /// 
 /// # Arguments
 /// 
-/// * `out_path` - path of out directory (OUT_DIR)
+/// * `source_dir` - path to source directory
 /// * `filename` - name of file to be copied
-fn copy_file_to_clients(out_path: &Path, filename: &str) {
-	let source_outfile = out_path.join(filename);
+fn copy_file_to_clients(source_dir: &Path, filename: &str) {
+	let source_file = source_dir.join(filename);
 	let working_dir = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
 	let project_root = Path::new(&working_dir).join("..");
 
@@ -185,9 +205,9 @@ fn copy_file_to_clients(out_path: &Path, filename: &str) {
 	} else {
 		panic!("Error: Invalid filename {} to be copied", filename)
 	};
-	fs::copy(source_outfile.as_path(), target_ios_path_file.as_path()).unwrap();
+	fs::copy(source_file.as_path(), target_ios_path_file.as_path()).unwrap();
 
 	// copy file to AppAndroid (p12 and hash file are in the same directory)
 	let target_android_path_file = project_root.join(PathBuf::from_iter(["AppAndroid", "app", "src", "main", "assets", filename]));
-	fs::copy(source_outfile.as_path(), target_android_path_file.as_path()).unwrap();
+	fs::copy(source_file.as_path(), target_android_path_file.as_path()).unwrap();
 }

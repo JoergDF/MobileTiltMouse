@@ -131,6 +131,8 @@ Data packets with unknown headers are ignored.
 
 The QUIC connection uses different self-signed certificates for server and client. The certificates are created during build phase of the server software. Every time new certificates and their keys are created they are different. New versions are created after `cargo clean` or if the file `build.rs` is changed.
 
+If there are already certificates and their hash files in a subfolder `certs`, these are used and no new certificates are generated.
+
 The server build process automatically includes server certificate and client certificate hash. Client certificate and server certificate hash are copied to [iOS app](../AppiOS) and [Android app](../AppAndroid). They are integrated when the apps are built. 
 
 Therefore it is required to first build the server and then the clients.
